@@ -187,6 +187,72 @@ def test_main_sin_clave_falla(tmp_path, monkeypatch, respuesta):
     assert descarga.urls == []
 
 
+def test_retrasos_y_reintentos(tmp_path, monkeypatch, respuesta, clave):
+    monkeypatch.setenv(ep.VARIABLE_CLAVE, clave.decode())
+    descarga = DescargaFalsa(respuesta)
+    argv = [str(tmp_path)]
+    # Tres ejecuciones de madrugada, una a tiempo y otra de respaldo.
+    for hora, peticiones in [(6, 0), (7, 0), (8, 0), (14, 1), (16, 1)]:
+        momento = CAPTURA.replace(hour=hora)
+        assert ep.main(argv, ahora=lambda t=momento: t, descarga=descarga) == 0
+        assert len(descarga.urls) == peticiones
+    cierre = CAPTURA.replace(hour=17, minute=0)
+    assert ep.main([*argv, "--comprobar"], ahora=lambda: cierre, descarga=descarga) == 0
+    assert len(descarga.urls) == 1
+
+
+def test_descarga_que_cruza_el_cierre(tmp_path, monkeypatch, respuesta, clave):
+    monkeypatch.setenv(ep.VARIABLE_CLAVE, clave.decode())
+    reloj = iter([CAPTURA.replace(hour=16, minute=59), CAPTURA.replace(hour=17)])
+    with pytest.raises(RuntimeError, match="fuera de la ventana"):
+        ep.main(
+            [str(tmp_path)], ahora=reloj.__next__, descarga=DescargaFalsa(respuesta)
+        )
+    assert not any(tmp_path.rglob("*.cifrado"))
+
+
+@pytest.mark.parametrize(
+    ("control", "fecha"),
+    [
+        ("2026-12-11T07:35:23Z", "2026-12-10"),  # Retraso real del cron.
+        ("2026-12-11T16:59:59Z", "2026-12-10"),
+        ("2026-12-11T17:00:00Z", "2026-12-11"),
+        ("2026-12-31T23:15:00Z", "2026-12-31"),  # Año nuevo en Madrid.
+        ("2026-03-29T16:00:00Z", "2026-03-29"),  # Cambio a UTC+2.
+        ("2026-10-25T16:00:00Z", "2026-10-24"),  # Vuelta a UTC+1.
+    ],
+)
+def test_control_sin_captura(tmp_path, monkeypatch, clave, control, fecha):
+    monkeypatch.setenv(ep.VARIABLE_CLAVE, clave.decode())
+    descarga = DescargaFalsa({})
+    with pytest.raises(FileNotFoundError, match=fecha):
+        ep.main(
+            [str(tmp_path), "--comprobar"],
+            ahora=lambda: datetime.fromisoformat(control),
+            descarga=descarga,
+        )
+    assert not descarga.urls
+    assert not list(tmp_path.iterdir())
+
+
+def test_control_tras_medianoche_detecta_cifrado_roto(tmp_path, clave, respuesta):
+    ruta = ep.guardar(tmp_path, CAPTURA, ep.url_peticion(), respuesta, clave)
+    control = CAPTURA.replace(hour=23)
+    ep.comprobar_archivo(tmp_path, control, clave)
+    ruta.write_bytes(b"")
+    with pytest.raises(InvalidToken):
+        ep.comprobar_archivo(tmp_path, control, clave)
+
+
+@pytest.mark.parametrize("captura", [CAPTURA.replace(hour=17), CAPTURA.replace(day=13)])
+def test_control_rechaza_hora_o_fecha_incorrecta(tmp_path, clave, respuesta, captura):
+    ruta = ep.guardar(tmp_path, captura, ep.url_peticion(), respuesta, clave)
+    if captura.day != CAPTURA.day:
+        ruta.rename(ep.ruta_fichero(tmp_path, CAPTURA))
+    with pytest.raises(ValueError, match="fuera de la ventana"):
+        ep.comprobar_archivo(tmp_path, CAPTURA.replace(hour=18), clave)
+
+
 def test_main_no_guarda_si_no_valida(tmp_path, monkeypatch, clave):
     monkeypatch.setenv(ep.VARIABLE_CLAVE, clave.decode())
     descarga = DescargaFalsa({"prices": [], "knownUntil": "2026-01-15T22:45:00Z"})

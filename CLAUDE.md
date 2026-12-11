@@ -31,7 +31,7 @@ Previsión abierta del precio horario de la luz en España (mercado diario de OM
 - **Ningún modelo nuevo se acepta sin pasar la evaluación fija:** el mismo periodo de prueba (02-10-2025 a 11-10-2026), MAE por horizonte, decisiones prácticas e IC 95 % por bootstrap **por bloques** de días. El año fijo selecciona; la confirmación se hace en sombra (criterios y excepciones en `PLAN.md`, fase 4).
 - Comparar siempre todos los métodos sobre las mismas filas y siempre contra las reglas simples (media de 7 días, repetir mañana, misma hora de la semana pasada).
 - Una tarea de `PLAN.md` por rama y PR. En el mismo PR, márcala como hecha en `PLAN.md` y anota en `ARQUITECTURA.md` cualquier decisión de diseño nueva.
-- **Nunca se trabaja directamente en `main`.** El autor revisa y fusiona cada PR; no los fusiones tú.
+- **Nunca se trabaja directamente en `main`.**
 - **PR pequeños, que se revisen en unos 10 minutos.** Rellena todas las secciones de `.github/pull_request_template.md`. En "Dónde mirar con lupa", señala siempre el código que toque el corte temporal, la evaluación, las métricas o el parseo de OMIE.
 - En la tabla de decisiones de `ARQUITECTURA.md`, propón el motivo, pero márcalo como "(pendiente de revisar por el autor)": el autor lo reescribe con sus palabras.
 - **Uso responsable de las APIs** (ESIOS lo exige como condición del token, cita 5 de `ARQUITECTURA.md`):

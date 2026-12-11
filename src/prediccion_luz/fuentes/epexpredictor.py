@@ -31,7 +31,7 @@ URL = "https://epexpredictor.batzill.com/prices"
 # Resolución nativa (15 min), en €/MWh y con las horas en UTC, como el resto de datos.
 PARAMETROS = {"region": "ES", "unit": "EUR_PER_MWH", "timezone": "UTC"}
 # Ventana de captura en hora de Madrid: desde el corte, con margen para los
-# retrasos del cron de GitHub. Fuera de ella, el workflow no hace nada.
+# retrasos del cron de GitHub. El control diario también se ejecuta fuera de ella.
 INICIO_VENTANA = hora_del_dia(15)
 FIN_VENTANA = hora_del_dia(18)
 # La previsión debe llegar al menos hasta el final de D+3 (Madrid).
@@ -134,6 +134,25 @@ def descifrar(cifrado: bytes, clave: str | bytes) -> dict:
     return json.loads(gzip.decompress(Fernet(clave).decrypt(cifrado)))
 
 
+def comprobar_archivo(carpeta: Path, momento: datetime, clave: str | bytes) -> None:
+    """Comprueba la última captura exigible, aunque el control llegue de madrugada."""
+    _exigir_zona(momento)
+    cierre = momento.astimezone(MADRID)
+    if cierre.time() < FIN_VENTANA:
+        cierre -= timedelta(days=1)
+    ruta = ruta_fichero(carpeta, cierre)
+    if not ruta.is_file():
+        raise FileNotFoundError(
+            f"Falta la captura de EpexPredictor del {cierre.date()}"
+        )
+
+    sobre = descifrar(ruta.read_bytes(), clave)
+    capturado = _leer_fecha_utc(sobre["capturado_utc"])
+    if fecha_madrid(capturado) != cierre.date() or not en_ventana(capturado):
+        raise ValueError(f"Captura fuera de la ventana del {cierre.date()}")
+    print(f"Captura verificada: {ruta}")
+
+
 def guardar(
     carpeta: Path, capturado: datetime, url: str, respuesta: dict, clave: str | bytes
 ) -> Path:
@@ -162,10 +181,16 @@ def main(
         description="Guarda, cifrada, la previsión actual de EpexPredictor para España."
     )
     parser.add_argument("carpeta", type=Path, help="carpeta del archivo")
-    parser.add_argument(
+    modo = parser.add_mutually_exclusive_group()
+    modo.add_argument(
         "--forzar",
         action="store_true",
         help="captura fuera de la ventana de 15:00 a 18:00 (solo pruebas manuales)",
+    )
+    modo.add_argument(
+        "--comprobar",
+        action="store_true",
+        help="verifica la última ventana cerrada sin descargar ni escribir",
     )
     args = parser.parse_args(argv)
 
@@ -176,6 +201,10 @@ def main(
     Fernet(clave)  # Falla ya si la clave no tiene el formato correcto.
 
     momento = ahora()
+    if args.comprobar:
+        comprobar_archivo(args.carpeta, momento, clave)
+        return 0
+
     ruta = ruta_fichero(args.carpeta, momento)
     if ruta.exists():
         print(f"Nada que hacer: ya existe {ruta}")
@@ -188,6 +217,10 @@ def main(
     url = url_peticion()
     respuesta = descarga(url)
     capturado = ahora()
+    if not args.forzar and (
+        not en_ventana(capturado) or fecha_madrid(capturado) != fecha_madrid(momento)
+    ):
+        raise RuntimeError("La descarga terminó fuera de la ventana de captura")
     validar(respuesta, capturado)
     print(f"Guardado {guardar(args.carpeta, capturado, url, respuesta, clave)}")
     return 0
