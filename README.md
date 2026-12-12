@@ -8,7 +8,7 @@ Previsión abierta del precio horario del mercado diario de OMIE (España) de **
 El precio de mañana se publica hacia las 13:00. Más allá no hay nada en las herramientas que se usan en España. Quien carga un coche eléctrico, una batería o la aerotermia con una tarifa indexada no puede elegir el mejor **día** de la semana, solo la mejor hora de mañana.
 
 ## Resultados del experimento base
-Un año entero fuera de muestra (02-10-2025 a 11-10-2026, 47.160 horas), con solo la información disponible el día de la previsión. Error medio absoluto en €/MWh (precio medio en la prueba: 79 €/MWh):
+Resultados retrospectivos provisionales (02-10-2025 a 11-10-2026, 47.160 filas). El reentrenamiento y la meteorología del experimento pueden incluir información posterior al corte. La fase 2 repetirá la evaluación con el corte corregido. Error medio absoluto en €/MWh (precio medio en la prueba de 79 €/MWh):
 
 | Método | Total | D+2 | D+7 |
 |---|---|---|---|
@@ -16,8 +16,7 @@ Un año entero fuera de muestra (02-10-2025 a 11-10-2026, 47.160 horas), con sol
 | Gradient boosting con meteorología prevista | 22,0 | 18,9 | 25,0 |
 | Red neuronal (MLP) con meteorología prevista | **21,7** | **18,3** | 25,7 |
 
-- El ML reduce el error un 15–16 % frente a la mejor regla (IC 95 % por debajo de cero).
-- **Sin meteorología prevista, el ML pierde contra la regla.** El valor está en saber cuánto viento y sol habrá.
+- En este experimento el ML con meteorología redujo el error un 15–16 % frente a la mejor regla. Sin meteorología perdió contra ella. Falta medir cuánto se mantiene al corregir el corte.
 
 Detalle, decisiones prácticas y limitaciones en [baseline/README.md](baseline/README.md).
 
@@ -47,7 +46,7 @@ python -m venv .venv
 
 ## Fuentes de datos
 - Precios: [OMIE](https://www.omie.es/), mercado diario.
-- Meteorología prevista: [Open-Meteo](https://open-meteo.com/), Previous Runs API, con licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Meteorología prevista de [Open-Meteo](https://open-meteo.com/) y ECMWF, con atribución [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Previous Runs para el experimento original y Single Runs para la evaluación corregida.
 
 ## Licencia
 Por ahora, todos los derechos reservados. Las integraciones para Home Assistant y evcc se publicarán con licencia abierta.

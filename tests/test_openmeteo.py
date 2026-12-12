@@ -140,9 +140,10 @@ def test_lee_el_valor_de_cada_columna():
     ]
 
 
-def test_emision_provisional_k_dias_antes():
+def test_referencia_nominal_no_prueba_disponibilidad():
     tabla = openmeteo.leer_respuesta(EJEMPLO, "zaragoza")
-    antelacion = tabla["prevista_utc"] - tabla["emision_utc"]
+    assert "emision_utc" not in tabla and "disponible_utc" not in tabla
+    antelacion = tabla["prevista_utc"] - tabla["referencia_nominal_utc"]
     assert (antelacion == pd.to_timedelta(tabla["dias_previos"], unit="D")).all()
 
 
@@ -423,7 +424,7 @@ def test_parquet_conserva_tipos_y_zona(tmp_path):
     ejecutar(tmp_path, DescargaFalsa())
     tabla = leer_tabla(tmp_path)
     assert str(tabla["prevista_utc"].dt.tz) == "UTC"
-    assert str(tabla["emision_utc"].dt.tz) == "UTC"
+    assert str(tabla["referencia_nominal_utc"].dt.tz) == "UTC"
     assert isinstance(tabla["punto"].dtype, pd.CategoricalDtype)
     assert tabla["dias_previos"].dtype == "int8"
     assert not (tmp_path / "meteo" / "meteo_prevista.parquet.tmp").exists()

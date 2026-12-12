@@ -11,8 +11,8 @@ Previsión abierta del precio horario del mercado diario de OMIE (España) de **
 
 **Autor:** estudiante de último curso de informática y ciencia de datos. Unas 5 h/semana, desarrollando con un agente de IA. Prefiere ML/DL a visión por computador y distribución por internet antes que vender.
 
-## Lo que ya está demostrado (`baseline/`)
-- Backtest con un año fuera de muestra (02-10-2025 a 11-10-2026, 47.160 horas), reentreno mensual y solo la información disponible en D (el precio de D+1 ya publicado).
+## Resultados provisionales (`baseline/`)
+- Evaluación retrospectiva del 02-10-2025 al 11-10-2026 (47.160 filas). Actualización del 12-12-2026. La agrupación del reentreno y las ejecuciones meteorológicas pueden introducir información posterior al corte. Las cifras sirven de referencia para reproducir el experimento hasta repetir la evaluación en la fase 2.
 - **Números a batir (MAE, €/MWh):**
 
 | Método | Total | D+2 | D+7 |
