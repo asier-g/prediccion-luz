@@ -32,8 +32,10 @@ Pasos para llevar el baseline a producción. El porqué de cada paso está en `C
   Aceptado: pruebas con ficheros de ejemplo pequeños para cada número de periodos, incluidos los cambios de hora antes y después del 1-10-2025. Los precios horarios coinciden con los del baseline en los días sin cambio de hora.
 - [x] **1.4 Open-Meteo Previous Runs.** (2026-12-12, [PR #9](https://github.com/asier-g/prediccion-luz/pull/9)) Descarga incremental de los puntos actuales a la tabla `meteo_prevista` (clave: proveedor, modelo, punto, variable, días previos, hora prevista), en Parquet. La descarga del histórico se reparte en varios días si hace falta: una petición con más de 10 variables o más de 2 semanas cuenta como varias llamadas, y el límite gratuito es de 10.000 al día.
   Aceptado: pruebas de lectura y de que una segunda ejecución no vuelve a descargar lo que ya hay.
-- [ ] **1.5 Hora de emisión de `previous_dayK` y API de producción.** Averiguar con qué ejecución del modelo se corresponde `previous_day2` para una hora T y si estaba disponible el día D por la tarde. Decidir qué API se usa al prever en producción: entrenar con la Previous Runs API y prever con la Forecast API puede mezclar ejecuciones o modelos distintos; usar la Previous Runs API también en producción lo evita.
-  Aceptado: conclusión y fuente documentadas en `ARQUITECTURA.md`. Si hay fuga, ajustar el corte y anotarlo.
+- [x] **1.5 Hora de emisión y API de producción.** (2026-12-12, [PR #10](https://github.com/asier-g/prediccion-luz/pull/10)) `previous_day2` puede mezclar ejecuciones posteriores al corte. Reservar Previous Runs para reproducir el experimento. Usar Single Runs con ECMWF IFS de las 00 UTC de D para evaluar y producir. Fuentes, comprobación y límites en [ARQUITECTURA.md](ARQUITECTURA.md#open-meteo--single-runs-tarea-15).
+  Aceptado: el lector rechaza en modo producción capturas posteriores a las 15:00 de Madrid y distingue las reconstrucciones históricas.
+- [ ] **1.5b Archivo de Single Runs.** Automatizar primero la captura antes del corte. Descargar el histórico incrementalmente con presupuesto compartido con la 1.4, conservar los sobres y generar un Parquet separado. Verificar los huecos por fecha, punto y variable, incluidos los cambios de hora.
+  Aceptado: una segunda ejecución reutiliza los ficheros, se documenta la cobertura desde el 14-03-2024 y hay siete días de capturas a tiempo en los siete puntos. La observación de esos siete días puede solaparse con la 1.6.
 - [ ] **1.6 Previsiones de la red: comprobar y, si hace falta, archivar.** Para ESIOS y ENTSO-E (demanda, eólica y solar), comprobar:
   - qué horizontes publican: muchas previsiones son solo a D+1 y no existen el día D para D+2 a D+7. La previsión semanal de demanda de ENTSO-E es la candidata más clara;
   - si su histórico conserva lo que se sabía cada día o solo la última versión. Si solo la última, ese histórico tiene fuga y no sirve para entrenar: **poner en marcha su archivo diario** en la rama `archivo` en esta misma tarea;
@@ -42,22 +44,22 @@ Pasos para llevar el baseline a producción. El porqué de cada paso está en `C
   Necesita los tokens de la fase 0. Aceptado: conclusión documentada en `ARQUITECTURA.md` y, si hace falta, el archivo diario funcionando una semana sin intervención.
 
 ## Fase 2. Evaluación como código
-- [ ] **2.1 Reglas y modelos del baseline sobre el nuevo canal.** Reglas simples, gradient boosting con y sin meteorología, y MLP, con el mismo procedimiento que el baseline.
+- [ ] **2.1 Reproducción del baseline para diagnóstico.** Reglas simples, gradient boosting con y sin meteorología, y MLP. Aislar el efecto de la zona horaria, las correcciones de OMIE y el cambio de fuente. Las cifras reproducidas con Previous Runs quedan fuera de la selección del modelo.
   Aceptado: el MAE total de cada método queda a ±0,3 €/MWh del de `baseline/resultado.txt`. Si no, explicar la diferencia.
 - [ ] **2.2 Suite de evaluación fija.** Periodo de prueba, reentreno mensual con ventana creciente **agrupado por fecha de emisión D** (el baseline agrupa por fecha prevista T, lo que deja ver hasta 6 días de precios futuros al entrenar), MAE total y por horizonte, decisiones 1 y 2, e IC 95 % por bootstrap **por bloques** de días. Un comando la ejecuta y guarda el resultado en `informes/`.
-  Aceptado: la tabla de `informes/` reproduce la 2.1, añade los IC y explica la diferencia con el baseline por el cambio de agrupación.
+  Aceptado: comparar contra las reglas sobre las mismas filas con Single Runs, publicar la cobertura y explicar las diferencias con la 2.1. Distinguir las reconstrucciones históricas de las capturas verificadas. Exigir las pruebas de la 2.3 antes de seleccionar.
 - [ ] **2.3 Prueba contra fugas.** Comprobar automáticamente dos cosas: que ninguna variable usa información posterior al corte del día D, y que **ningún modelo que prevé desde D se ha entrenado con objetivos posteriores a D+1**.
   Aceptado: la prueba falla si se introduce a propósito una variable con fuga, y también si se agrupa el reentreno por fecha prevista.
 
 ## Fase 3. Producción mínima
-El mejor modelo de la fase 2 (gradient boosting con meteorología), solo la mediana y un JSON. Desde aquí, cada previsión archivada es una prueba real fuera de muestra.
-- [ ] **3.1 Previsión diaria en GitHub Actions.** Se lanza después del corte, con margen: el cron de GitHub se retrasa a menudo. Comprueba que OMIE ha publicado D+1 antes de prever y reintenta si no. Guarda en la rama `archivo` la previsión emitida y la meteorología usada para hacerla.
-  Aceptado: una semana de previsiones archivadas sin intervención.
+Seleccionar en la fase 2 entre las reglas y los modelos validados. Si se publica una mediana, entrenar para ese objetivo. Desde aquí, cada previsión archivada es una prueba real fuera de muestra.
+- [ ] **3.1 Previsión diaria en GitHub Actions.** Capturar OMIE D+1 y la meteorología antes del corte, con reintentos hasta las 15:00. Publicar después con los datos archivados. Guardar en la rama `archivo` la previsión, la hora real de publicación, las versiones del modelo y de los datos utilizados.
+  Aceptado: una semana de previsiones archivadas sin intervención. Separar captura y publicación. Aunque el proceso arranque tarde, solo puede usar lo disponible a las 15:00, incluido OMIE. Si faltan entradas, registrar el fallo, marcar la previsión anterior como caducada y avisar (3.6).
 - [ ] **3.2 JSON público** en GitHub Pages, con el esquema versionado de `ARQUITECTURA.md` (`p10` y `p90` a `null` hasta la fase 5).
 - [ ] **3.3 Error real acumulado.** Cada día, comparar las previsiones archivadas con el precio real publicado por OMIE y guardar el MAE por horizonte.
   Aceptado: tabla en `informes/` y en el JSON, actualizada sola.
 - [ ] **3.4 Comparación con EpexPredictor.** Nuestras previsiones publicadas frente a las suyas archivadas a la misma hora (1.2), las dos emitidas en tiempo real. MAE de D+2 a D+7 (su API sirve unos 7 días) sobre las mismas horas, con IC por bloques en cuanto haya semanas suficientes. La comparación es **privada**, como el archivo: su tabla se guarda cifrada en la rama `archivo` o solo en local, no en `informes/`.
-  Aceptado: tabla cifrada, actualizada sola.
+  Aceptado: tabla cifrada, actualizada sola. Antes de medir, fijar el desfase máximo admitido respecto al corte. Desglosar las capturas tardías y dar el número de días y horas comparables por horizonte. Una captura a las 17:59 puede incorporar información adicional.
 - [ ] **3.5 Modelos en sombra.** Poder ejecutar cada día uno o varios modelos candidatos junto al de producción, archivando sus previsiones sin publicarlas.
   Aceptado: un candidato de prueba archivado durante una semana junto al de producción.
 - [ ] **3.6 Avisos de fallo.** Si la previsión de un día falla, se abre un *issue* automáticamente.
@@ -69,7 +71,7 @@ El mejor modelo de la fase 2 (gradient boosting con meteorología), solo la medi
 3. **"No empeora"**, donde se use, significa solo lo segundo: extremo superior del IC 95 % de la diferencia por debajo de +δ. "El IC incluye el cero" no vale: con 8 semanas lo pasa casi cualquier modelo.
 4. **δ = 1 €/MWh** (unos 4–5 % del MAE actual), provisional. Se recalcula, junto con las semanas de sombra, con la variabilidad real que mida la 2.2: si δ es muy pequeño, ningún modelo lo pasará; si es grande, no protege de nada. Decisión abierta en `ARQUITECTURA.md`.
 5. **Excepciones**, que cada tarea indica:
-   - mejoras que afectan a pocos días (festivos, cambios de hora): se evalúan **solo sobre los días afectados**;
+   - mejoras que afectan a pocos días (festivos, cambios de hora): el criterio principal se aplica a los días afectados y se informa también del impacto global;
    - cambios de proveedor por motivos de licencia o de fugas (ECMWF): basta con que **no empeore**;
    - previsión probabilística: tiene su propio criterio de cobertura (4.6);
    - fuentes archivadas desde hoy (1.6), que no existen en el año fijo: se evalúan con reentreno mensual dentro del periodo archivado, contra el modelo de producción y las reglas sobre las mismas filas, y después en sombra. Necesitan archivo suficiente para entrenar y evaluar: **probablemente 6–12 meses**.
@@ -77,7 +79,7 @@ El mejor modelo de la fase 2 (gradient boosting con meteorología), solo la medi
 Si una mejora no se acepta, se anota igualmente en `informes/` y se descarta.
 
 - [ ] **4.1 Previsiones de demanda, eólica y solar.** Experimento con las fuentes que la 1.6 haya dado por válidas. Si su histórico no sirve y se están archivando, se aplica la excepción de fuentes archivadas: no se podrá evaluar hasta tener meses de archivo.
-- [ ] **4.2 Festivos completos:** Semana Santa, festivos autonómicos ponderados por población y puentes. Se evalúa solo sobre los días afectados.
+- [ ] **4.2 Festivos completos:** Semana Santa, festivos autonómicos ponderados por población y puentes. Evaluar sobre los días afectados y comprobar también el efecto global. Si la prueba en sombra no contiene suficientes festivos, ampliar la observación.
 - [ ] **4.3 Hidráulica.** Reservas hidroeléctricas: pesan mucho en el precio español. Antes: encontrar la fuente (Red Eléctrica o el boletín hidrológico semanal del Ministerio), su retraso de publicación y sus condiciones de uso.
 - [ ] **4.4 ECMWF y más puntos meteorológicos.** Ingesta de los datos abiertos del ECMWF desde AWS (solo los campos necesarios, usando los `.index`; histórico útil desde mediados de 2024) y comparación con Open-Meteo en la suite, con más puntos o una rejilla resumida por región. Ojo:
   - los pasos son de 3 h hasta las 144 h y de 6 h después, así que D+7 hay que interpolarlo;
@@ -87,7 +89,7 @@ Si una mejora no se acepta, se anota igualmente en `informes/` y se descarta.
   Aceptado: tabla en `informes/` con Open-Meteo frente a ECMWF sobre las mismas filas. Si el ECMWF no empeora, pasar a él: permite uso comercial y su hora de emisión es exacta.
 - [ ] **4.5 Precio del gas** (MIBGAS o TTF). Antes: encontrar una fuente gratuita con histórico y condiciones de uso claras.
 - [ ] **4.6 Previsión probabilística.** Cuantiles 10, 50 y 90. Medir la cobertura y la pérdida *pinball* **por horizonte**: una cobertura global correcta puede ocultar un 90 % en D+2 y un 70 % en D+7.
-  Aceptado: cobertura del intervalo 10–90 entre el 75 % y el 85 % **en cada horizonte**.
+  Aceptado: cobertura del intervalo 10–90 entre el 75 % y el 85 % **en cada horizonte**, sin cuantiles cruzados. Comparar la anchura y la pérdida *pinball* con una referencia sencilla basada en errores pasados por horizonte para detectar intervalos poco informativos.
 - [ ] **4.7 Deep learning.** N-HiTS o TFT con PyTorch, con salida multihorizonte. Comparado en la suite contra el mejor modelo tabular. Para experimentar se puede usar GPU gratuita (Kaggle o Colab), pero el modelo elegido debe reentrenarse en CPU en un tiempo razonable (principio 6 de `ARQUITECTURA.md`).
 
 ## Fase 5. Producción completa

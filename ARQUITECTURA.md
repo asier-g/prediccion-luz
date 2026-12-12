@@ -61,7 +61,7 @@ prediccion-luz/
 - Crudo inmutable en `datos/omie/marginalpdbc/AAAA/` con el nombre de OMIE. Una corrección se guarda junto a la versión anterior y las tablas usan la más alta.
 - Cada fichero se valida antes de guardarse: cabecera y pie, fecha de cada fila, periodos consecutivos y número de periodos esperado para esa fecha.
 
-### Open-Meteo
+### Open-Meteo · Previous Runs (reproducción del experimento)
 - Se descarga con `python -m prediccion_luz.fuentes.openmeteo datos`: Previous Runs API, los 7 puntos del baseline, `wind_speed_100m`, `shortwave_radiation` y `temperature_2m` con `previous_day1` a `previous_day7` (21 variables), `models=best_match`.
 - Se pide **en GMT** (sin `timezone`). Con `timezone=Europe/Madrid`, Open-Meteo aplica a todas las horas el desfase del momento de la petición y no sigue los cambios de hora (ver "Decisiones").
 - Desde el 1-1-2024 y hasta hoy (UTC) menos 2 días. Los primeros valores son del 19-01-2024 (radiación y temperatura) y del 16-02-2024 (viento); desde marzo de 2024 no falta ninguna hora.
@@ -69,19 +69,30 @@ prediccion-luz/
 - **Presupuesto:** cada petición pesa `max(1, variables/10) × max(1, días/14)` llamadas (página de precios de Open-Meteo). Se gastan como mucho 5.000 al día y 500 por minuto, de un límite gratuito de 10.000 al día, 5.000 por hora y 600 por minuto. Lo gastado hoy se suma desde los sobres del crudo. Si no llega, se para y el resto se baja otro día; tras 3 errores seguidos, también.
 - Cada respuesta se valida antes de guardarse: sin error de la API, desfase 0, horas seguidas del rango pedido, las 21 variables con sus unidades y valores numéricos o nulos.
 
+### Open-Meteo · Single Runs (tarea 1.5)
+
+**Decisión del 12-12-2026.** Para evaluar y producir con la misma meteorología, fijamos el modelo ECMWF IFS HRES de 9 km (`ecmwf_ifs`) y la ejecución de las 00:00 UTC del día D. Los siete puntos y las tres variables se mantienen. El corte sigue siendo las 15:00 de Madrid (13:00 UTC en verano, 14:00 en invierno).
+
+- [Previous Runs](https://open-meteo.com/en/docs/previous-runs-api) organiza cada hora prevista T por antelación. El [código del proveedor](https://github.com/open-meteo/open-meteo/blob/72b2d43c31659aace30aeebefa9dbeffbbfa72e6/Sources/App/Helper/OmFileSplitter.swift#L341-L425) omite las primeras k × 24 horas de cada ejecución al actualizar el archivo. T − 48 h es una referencia móvil para `previous_day2`. No identifica una ejecución única para todo el día, ni acredita su publicación. Con `best_match` tampoco se puede reconstruir el modelo por fila.
+- **Comprobación reproducible.** Madrid (40,42, −3,70), viento a 100 m, temperatura a 2 m y radiación en UTC. Se comparó [Previous Runs del 12-09-2026](https://previous-runs-api.open-meteo.com/v1/forecast?latitude=40.42&longitude=-3.70&models=ecmwf_ifs&hourly=wind_speed_100m_previous_day2,shortwave_radiation_previous_day2,temperature_2m_previous_day2&start_date=2026-09-12&end_date=2026-09-12) con las cuatro ejecuciones del 10-09-2026 de [Single Runs](https://single-runs-api.open-meteo.com/v1/forecast?latitude=40.42&longitude=-3.70&models=ecmwf_ifs&run=2026-09-10T18:00&hourly=wind_speed_100m,shortwave_radiation,temperature_2m&forecast_days=3), variando `run` entre 00, 06, 12 y 18 UTC. En las 24 horas, la terna de valores coincidió con una sola ejecución, la del bloque de seis horas correspondiente. A las 18:00 UTC del día 12 (20:00 en Madrid), coincidió con la ejecución de las 18:00 UTC del día 10, **cinco horas después del corte**. Es una demostración del riesgo con IFS. No cuantifica la fuga del histórico de `best_match`.
+- [Single Runs](https://open-meteo.com/en/docs/single-runs-api) distingue la inicialización de la publicación, que suele tardar 4–6 h en modelos globales. Elegimos 00 UTC para dar margen. [Open-Meteo distingue también la conversión y la disponibilidad en sus servidores](https://open-meteo.com/en/docs/model-updates). En producción se exige haber recibido todos los datos antes del corte o justo a esa hora. Una ejecución tardía solo podrá leer una captura previa. La hora de descarga es una cota conservadora de disponibilidad.
+- **Histórico.** El archivo de IFS comienza el 14-03-2024 e incluye reconstrucciones retrospectivas. El modo `historico=True` mantiene la fecha de descarga y deja `disponible_utc` nulo. Hay que separar los resultados retrospectivos de la evaluación sobre capturas reales. No se conoce la hora de publicación de cada ejecución pasada ni se puede certificar que una reconstrucción existiera entonces.
+- **Cobertura.** Ocho días UTC permiten extraer desde las 00:00 de D+2 hasta el final de D+7 en Madrid, incluidas las horas repetidas. La radiación media de la hora que empieza en T viene etiquetada en T+1. El 12-12-2026 se comprobaron los siete puntos antes del corte, con 3.024 valores válidos. En Madrid se comprobaron además los ciclos del 04-04-2024 y del 24-10-2025 (144 y 145 horas objetivo). Pendiente la descarga incremental y la comprobación de todo el histórico en la tarea 1.5b.
+
 ### Tablas
 | Tabla | Clave | Columnas principales |
 |---|---|---|
 | `omie_precio` | inicio del periodo (UTC) | precio España (€/MWh), duración del periodo (60 o 15 min), día de entrega (Madrid), periodo, versión del fichero, `disponible_utc` (víspera a las 13:00 de Madrid). En `datos/omie/omie_precio.parquet` |
 | `omie_precio_horario` | inicio de la hora (UTC) | precio España (media de los periodos de la hora), día de entrega, hora local (0–23; se repite la 2 en el día de 25 h), número de periodos, versión, `disponible_utc`. En `datos/omie/omie_precio_horario.parquet` |
-| `meteo_prevista` | proveedor, modelo, punto, variable, `dias_previos` (k), hora prevista (`prevista_utc`) | `emision_utc`, valor. Sin filas para los valores nulos. Para Open-Meteo, `emision_utc` es **provisional** (prevista − k × 24 h) hasta la tarea 1.5. En `datos/meteo/meteo_prevista.parquet` |
+| `meteo_prevista` (Previous Runs) | proveedor, modelo, punto, variable, `dias_previos` (k), `prevista_utc` | `referencia_nominal_utc` (prevista − k × 24 h), valor. Solo para reproducir el experimento. Regenerar el antiguo Parquet con `python -m prediccion_luz.fuentes.openmeteo datos --sin-descarga` |
+| Single Runs | proveedor, modelo, punto, variable, `inicializacion_utc`, `prevista_utc` | valor, `descargado_utc`, `disponible_utc`, `historico`. La persistencia se añade en la 1.5b |
 | `prevision_red` | proveedor (ESIOS, ENTSO-E), indicador, hora de emisión, hora prevista | valor |
 | `epexpredictor_archivo` | hora de captura, hora prevista | precio previsto (€/MWh, cuartos de hora), `knownUntil` (hasta dónde el precio ya es real). Un fichero cifrado por día con la respuesta tal cual |
 | `previsiones_emitidas` | fecha de emisión, hora prevista, modelo, en producción o en sombra | p10, p50, p90 |
 
 ### Disponibilidad en el día D
 - OMIE publica el precio de D+1 hacia las 13:00 de D. Es la hora que se guarda en `disponible_utc`: el listado no da la hora real de publicación, porque su "Modificado" cambia si el fichero se vuelve a subir (`20251001.1` figura modificado el mismo 1-10 a las 14:26). En los días corregidos, la víspera se conocía la versión `.1`, que ya no existe; sus valores pueden diferir algo de los guardados.
-- Open-Meteo `previous_dayK`: su [documentación](https://open-meteo.com/en/docs/previous-runs-api) dice que "temperature_2m_previous_day1 returns the value predicted 24 hours before valid time" (leída el 2026-10-16). No dice qué ejecución del modelo es ni cuándo estuvo disponible: **pendiente de verificar** (tarea 1.5 de `PLAN.md`). Hasta entonces, `emision_utc` = prevista − k × 24 h.
+- Open-Meteo usa el ciclo de las 00 UTC del día D. El control de disponibilidad se aplica **antes** de calcular agregados diarios de viento y sol. Una sola hora posterior al corte podría contaminar todas las filas del día.
 - ESIOS y ENTSO-E: pendiente de verificar, incluido si guardan cada versión de la previsión (tarea 1.6).
 
 ## Modelo
@@ -98,7 +109,7 @@ prediccion-luz/
   ```json
   {
     "version_esquema": 1,
-    "emitida": "2026-10-11T13:30:00+02:00",
+    "emitida": "2026-10-11T15:05:00+02:00",
     "modelo": "gbm-2026-10",
     "unidad": "EUR/MWh",
     "zona": "ES",
@@ -170,4 +181,4 @@ Formato: fecha, decisión, motivo. Las abiertas se resuelven en la tarea indicad
 | 2026-10-16 | `emision_utc` de Open-Meteo provisional = prevista − k × 24 h, con la k guardada en `dias_previos` | Es la definición literal de la documentación. La 1.5 la sustituye por la hora real de la ejecución cambiando una función (`openmeteo.hora_emision`) y reconstruyendo la tabla (pendiente de revisar por el autor) |
 | 2026-10-16 | `models=best_match` explícito en la URL y guardado en la columna `modelo` | Es lo que usó el baseline. Riesgo: Open-Meteo puede cambiar el modelo que hay detrás de "best match" y el histórico mezclaría modelos. La 1.5 o la 4.4 deciden si se fija uno concreto (pendiente de revisar por el autor) |
 | Abierta (2.2) | Margen δ de "no empeora" y semanas de sombra (provisional: δ = 1 €/MWh y 8 semanas) | Calibrarlos con la variabilidad real de las diferencias diarias de error que mida la suite |
-| Abierta (1.5) | Qué API de Open-Meteo se usa al prever en producción | Entrenar con una API y prever con otra puede mezclar ejecuciones o modelos distintos |
+| 2026-12-12 | Single Runs con IFS de las 00 UTC para entrenamiento y producción. Se retira el campo provisional `emision_utc` de Previous Runs | Evitar mezclar ejecuciones posteriores al corte. La API gratuita de Open-Meteo sigue limitada al uso no comercial. La ingestión directa de ECMWF de la 4.4 es otra vía de acceso (pendiente de revisar por el autor) |

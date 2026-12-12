@@ -1,8 +1,8 @@
 """Meteorología prevista de Open-Meteo (Previous Runs API) en los puntos del modelo.
 
 Descarga solo los días que faltan y reconstruye la tabla `meteo_prevista` en
-Parquet. `<variable>_previous_dayK` es, según Open-Meteo, "the value predicted
-24 hours before valid time" (K × 24 h): la antelación con la que se conocía.
+Parquet. La referencia de `previous_dayK` es nominal. No acredita cuándo se
+publicó la previsión. Para el corte de las 15:00 se usa `openmeteo_runs`.
 
 Se pide sin `timezone` (GMT): con `Europe/Madrid`, Open-Meteo aplica el desfase
 del momento de la petición a todas las horas y no sigue los cambios de hora.
@@ -73,7 +73,7 @@ COLUMNAS = [
     "punto",
     "variable",
     "dias_previos",
-    "emision_utc",
+    "referencia_nominal_utc",
     "prevista_utc",
     "valor",
 ]
@@ -205,7 +205,7 @@ def gastado_hoy(carpeta: Path, hoy: date) -> float:
 # Validación y lectura
 
 
-def _es_numero(valor: object) -> bool:
+def es_numero(valor: object) -> bool:
     return (
         isinstance(valor, int | float)
         and not isinstance(valor, bool)
@@ -247,15 +247,8 @@ def validar(respuesta: object, desde: date, hasta: date) -> None:
                 raise ValueError(
                     f"{columna}: unidad {recibida!r}, se esperaba {unidad!r}"
                 )
-            if not all(v is None or _es_numero(v) for v in valores):
+            if not all(v is None or es_numero(v) for v in valores):
                 raise ValueError(f"{columna}: valor no numérico")
-
-
-def hora_emision(prevista: pd.Series, dias_previos: pd.Series) -> pd.Series:
-    """PROVISIONAL hasta la tarea 1.5: la hora nominal, K × 24 h antes de la
-    prevista, que es como define Open-Meteo `previous_dayK`. La 1.5 la cambia
-    por la hora de la ejecución del modelo que hay detrás."""
-    return prevista - pd.to_timedelta(dias_previos, unit="D")
 
 
 def leer_respuesta(respuesta: dict, punto: str) -> pd.DataFrame:
@@ -269,7 +262,9 @@ def leer_respuesta(respuesta: dict, punto: str) -> pd.DataFrame:
     partes = larga["columna"].str.rsplit("_previous_day", n=1, expand=True)
     larga["variable"] = partes[0]
     larga["dias_previos"] = partes[1].astype("int8")
-    larga["emision_utc"] = hora_emision(larga["prevista_utc"], larga["dias_previos"])
+    larga["referencia_nominal_utc"] = larga["prevista_utc"] - pd.to_timedelta(
+        larga["dias_previos"], unit="D"
+    )
     larga["proveedor"] = PROVEEDOR
     larga["modelo"] = MODELO
     larga["punto"] = punto
