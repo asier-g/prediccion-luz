@@ -265,9 +265,7 @@ def leer_respuesta(respuesta: dict, punto: str) -> pd.DataFrame:
         {columna: horas[columna] for columna in columnas_api()}, dtype="float64"
     )
     ancha["prevista_utc"] = pd.to_datetime(horas["time"]).tz_localize(UTC)
-    larga = ancha.melt(
-        id_vars="prevista_utc", var_name="columna", value_name="valor"
-    ).dropna(subset=["valor"])
+    larga = ancha.melt(id_vars="prevista_utc", var_name="columna", value_name="valor")
     partes = larga["columna"].str.rsplit("_previous_day", n=1, expand=True)
     larga["variable"] = partes[0]
     larga["dias_previos"] = partes[1].astype("int8")
@@ -275,7 +273,7 @@ def leer_respuesta(respuesta: dict, punto: str) -> pd.DataFrame:
     larga["proveedor"] = PROVEEDOR
     larga["modelo"] = MODELO
     larga["punto"] = punto
-    return larga[COLUMNAS].reset_index(drop=True)
+    return larga[COLUMNAS].dropna(subset=["valor"], ignore_index=True)
 
 
 # Tabla

@@ -5,24 +5,41 @@ name: Archivo de EpexPredictor
 
 on:
   schedule:
-    # Tres intentos (UTC). El script solo captura entre las 15:00 y las 18:00 de
-    # Madrid y si aún no existe el fichero del día, así que el cambio de hora no
-    # afecta: en verano capturan las 13:07 y en invierno las 14:07.
-    - cron: "7 13 * * *"
-    - cron: "7 14 * * *"
-    - cron: "7 15 * * *"
+    # GitHub puede entregar los eventos muchas horas tarde, incluso al día
+    # siguiente. Cualquier ejecución que llegue a tiempo puede capturar.
+    - cron: "7 * * * *"
+    # Control diario después del cierre, también si se retrasa hasta mañana.
+    - cron: "37 17 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
 
-# Un solo grupo para todo lo que escriba en la rama `archivo`.
-concurrency:
-  group: archivo
-  cancel-in-progress: false
-
 jobs:
+  horario:
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      continuar: ${{ steps.reloj.outputs.continuar }}
+    steps:
+      - name: Filtrar por la hora real antes de instalar dependencias
+        id: reloj
+        run: |
+          hora=$(TZ=Europe/Madrid date +%H)
+          echo "Hora en Madrid: $hora"
+          if [[ "$hora" =~ ^1[567]$ ]]; then
+            echo "continuar=true" >> "$GITHUB_OUTPUT"
+          fi
+
   archivar:
+    needs: horario
+    if: >-
+      needs.horario.outputs.continuar == 'true' ||
+      github.event.schedule == '37 17 * * *' ||
+      github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: archivo
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -38,8 +55,8 @@ jobs:
           cache-dependency-path: requirements.txt
       - name: Instalar dependencias
         run: |
-          pip install -r requirements.txt
-          pip install -e . --no-deps
+          pip install "$(grep '^cryptography==' requirements.txt)"
+          echo "PYTHONPATH=$GITHUB_WORKSPACE/src" >> "$GITHUB_ENV"
       - name: Capturar la previsión
         env:
           CLAVE_ARCHIVO: ${{ secrets.CLAVE_ARCHIVO }}
@@ -56,3 +73,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "EpexPredictor ES $(TZ=Europe/Madrid date +%F)"
           git push || (git pull --rebase && git push)
+      - name: Comprobar la última ventana cerrada
+        if: github.event.schedule == '37 17 * * *'
+        env:
+          CLAVE_ARCHIVO: ${{ secrets.CLAVE_ARCHIVO }}
+        run: python -m prediccion_luz.fuentes.epexpredictor archivo/epexpredictor/ES --comprobar

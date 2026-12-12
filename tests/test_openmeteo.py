@@ -155,6 +155,18 @@ def test_descarta_los_nulos():
     assert tabla["valor"].notna().all()
 
 
+def test_tramo_entero_sin_datos():
+    dia = date(2024, 1, 1)
+    respuesta = respuesta_sintetica(dia, dia)
+    for columna in openmeteo.columnas_api():
+        respuesta["hourly"][columna] = [None] * 24
+    openmeteo.validar(respuesta, dia, dia)
+    tabla = openmeteo.leer_respuesta(respuesta, "madrid")
+    assert tabla.empty
+    assert list(tabla.columns) == openmeteo.COLUMNAS
+    assert tabla["prevista_utc"].dt.tz == UTC
+
+
 def estropear(cambio):
     respuesta = copy.deepcopy(EJEMPLO)
     cambio(respuesta)
