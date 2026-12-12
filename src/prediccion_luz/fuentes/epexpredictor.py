@@ -91,8 +91,7 @@ def _leer_fecha_utc(texto: object) -> datetime:
 
 
 def validar(respuesta: object, momento: datetime) -> None:
-    """Lanza ValueError si la respuesta no tiene el formato esperado o no
-    cubre hasta el final de D+3, siendo D la fecha de Madrid de `momento`."""
+    """Comprueba formato, vigencia al recibir la respuesta y cobertura hasta D+3."""
     if not isinstance(respuesta, dict):
         raise ValueError("La respuesta no es un objeto JSON")
     for campo in ("prices", "knownUntil"):
@@ -101,13 +100,27 @@ def validar(respuesta: object, momento: datetime) -> None:
     precios = respuesta["prices"]
     if not isinstance(precios, list) or not precios:
         raise ValueError("La lista de precios está vacía")
-    _leer_fecha_utc(respuesta["knownUntil"])
+    # El cambio de hora puede caer entre la captura y el último precio conocido.
+    hoy = fecha_madrid(momento)
+    esperado = datetime.combine(hoy + timedelta(days=1), hora_del_dia(23, 45), MADRID)
+    conocido = _leer_fecha_utc(respuesta["knownUntil"])
+    if conocido != esperado:
+        raise ValueError(
+            f"knownUntil es {conocido.isoformat()}, se esperaba {esperado.isoformat()}"
+        )
 
+    captura = momento.astimezone(UTC)
+    cuarto = captura.replace(minute=captura.minute // 15 * 15, second=0, microsecond=0)
     ultimo_inicio = None
-    for periodo in precios:
+    for indice, periodo in enumerate(precios):
         if not isinstance(periodo, dict) or not {"startsAt", "total"} <= periodo.keys():
             raise ValueError(f"Periodo sin 'startsAt' o 'total': {periodo!r}")
         inicio = _leer_fecha_utc(periodo["startsAt"])
+        if indice == 0 and inicio != cuarto:
+            raise ValueError(
+                f"El primer periodo empieza en {inicio.isoformat()}, "
+                f"se esperaba {cuarto.isoformat()}"
+            )
         total = periodo["total"]
         if isinstance(total, bool) or not isinstance(total, int | float):
             raise ValueError(f"Precio no numérico: {total!r}")
@@ -115,7 +128,7 @@ def validar(respuesta: object, momento: datetime) -> None:
             raise ValueError(f"Precio no finito: {total!r}")
         ultimo_inicio = inicio if ultimo_inicio is None else max(ultimo_inicio, inicio)
 
-    dia_siguiente = fecha_madrid(momento) + timedelta(days=DIAS_MINIMOS + 1)
+    dia_siguiente = hoy + timedelta(days=DIAS_MINIMOS + 1)
     fin_minimo = datetime.combine(dia_siguiente, hora_del_dia(0), tzinfo=MADRID)
     # Vale tanto si el último periodo es de 15 min como si es de una hora.
     if ultimo_inicio < fin_minimo - timedelta(hours=1):
@@ -150,6 +163,7 @@ def comprobar_archivo(carpeta: Path, momento: datetime, clave: str | bytes) -> N
     capturado = _leer_fecha_utc(sobre["capturado_utc"])
     if fecha_madrid(capturado) != cierre.date() or not en_ventana(capturado):
         raise ValueError(f"Captura fuera de la ventana del {cierre.date()}")
+    validar(sobre["respuesta"], capturado)
     print(f"Captura verificada: {ruta}")
 
 

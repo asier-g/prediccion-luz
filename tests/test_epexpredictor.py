@@ -10,7 +10,7 @@ import io
 import json
 import urllib.error
 import urllib.request
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -82,10 +82,42 @@ def test_validar_acepta_el_ejemplo(respuesta):
 
 
 @pytest.mark.parametrize(
+    ("captura", "primer_inicio", "conocido"),
+    [
+        # Las 23:45 de mañana se calculan con el desfase de mañana en Madrid.
+        ("2026-03-28T14:00:00Z", "2026-03-28T14:00:00Z", "2026-03-29T21:45:00Z"),
+        ("2026-10-24T13:14:59Z", "2026-10-24T13:00:00Z", "2026-10-25T22:45:00Z"),
+        ("2026-12-31T14:15:00Z", "2026-12-31T14:15:00Z", "2027-01-01T22:45:00Z"),
+    ],
+)
+def test_vigencia_en_cambios_de_hora_y_anio(
+    captura, primer_inicio, conocido, respuesta
+):
+    momento = datetime.fromisoformat(captura)
+    respuesta["knownUntil"] = conocido
+    respuesta["prices"] = [
+        {"startsAt": primer_inicio, "total": 10},
+        {"startsAt": (momento + timedelta(days=4)).isoformat(), "total": 20},
+    ]
+    ep.validar(respuesta, momento)
+
+
+@pytest.mark.parametrize(
     ("cambio", "mensaje"),
     [
         (lambda r: r.pop("prices"), "prices"),
         (lambda r: r.pop("knownUntil"), "knownUntil"),
+        (lambda r: r.update(knownUntil="2026-01-14T22:45:00Z"), "knownUntil"),
+        (lambda r: r.update(knownUntil="2026-01-15T22:30:00Z"), "knownUntil"),
+        (lambda r: r.update(knownUntil="2026-01-16T22:45:00Z"), "knownUntil"),
+        (
+            lambda r: r["prices"][0].update(startsAt="2026-01-14T13:45:00Z"),
+            "primer periodo",
+        ),
+        (
+            lambda r: r["prices"][0].update(startsAt="2026-01-14T14:15:00Z"),
+            "primer periodo",
+        ),
         (lambda r: r.update(prices=[]), "vacía"),
         (lambda r: r["prices"][0].update(startsAt="2026-01-14T14:00:00"), "UTC"),
         (lambda r: r["prices"][0].update(startsAt="2026-01-14T15:00:00+01:00"), "UTC"),
@@ -176,6 +208,7 @@ def test_main_fuera_de_ventana(tmp_path, monkeypatch, respuesta, clave):
     assert descarga.urls == []
 
     argv = [str(tmp_path), "--forzar"]
+    respuesta["prices"][0]["startsAt"] = "2026-01-14T13:00:00Z"
     assert ep.main(argv, ahora=lambda: temprano, descarga=descarga) == 0
     assert len(descarga.urls) == 1
 
@@ -259,6 +292,46 @@ def test_main_no_guarda_si_no_valida(tmp_path, monkeypatch, clave):
     with pytest.raises(ValueError):
         ep.main([str(tmp_path)], ahora=lambda: CAPTURA, descarga=descarga)
     assert not any(tmp_path.rglob("*.cifrado"))
+
+
+def test_respuesta_antigua_deja_libre_el_siguiente_intento(
+    tmp_path, monkeypatch, respuesta, clave
+):
+    monkeypatch.setenv(ep.VARIABLE_CLAVE, clave.decode())
+    argv = [str(tmp_path)]
+    with pytest.raises(ValueError, match="knownUntil"):
+        ep.main(
+            argv,
+            ahora=lambda: CAPTURA,
+            descarga=DescargaFalsa({**respuesta, "knownUntil": "2026-01-14T22:45:00Z"}),
+        )
+    assert not list(tmp_path.iterdir())
+    siguiente = CAPTURA.replace(hour=15)
+    respuesta["prices"] = respuesta["prices"][4:]
+    respuesta["prices"].insert(0, {"startsAt": "2026-01-14T15:00:00Z", "total": 10})
+    assert (
+        ep.main(argv, ahora=lambda: siguiente, descarga=DescargaFalsa(respuesta)) == 0
+    )
+    ep.comprobar_archivo(tmp_path, CAPTURA.replace(hour=17), clave)
+
+
+def test_cambio_de_cuarto_durante_la_descarga(tmp_path, monkeypatch, respuesta, clave):
+    monkeypatch.setenv(ep.VARIABLE_CLAVE, clave.decode())
+    reloj = iter([CAPTURA.replace(minute=14, second=59), CAPTURA.replace(minute=15)])
+    with pytest.raises(ValueError, match="primer periodo"):
+        ep.main(
+            [str(tmp_path)], ahora=reloj.__next__, descarga=DescargaFalsa(respuesta)
+        )
+    assert not list(tmp_path.iterdir())
+
+
+def test_control_rechaza_respuesta_antigua_en_fichero_de_hoy(
+    tmp_path, clave, respuesta
+):
+    respuesta["prices"][0]["startsAt"] = "2026-01-13T14:00:00Z"
+    ep.guardar(tmp_path, CAPTURA, ep.url_peticion(), respuesta, clave)
+    with pytest.raises(ValueError, match="primer periodo"):
+        ep.comprobar_archivo(tmp_path, CAPTURA.replace(hour=17), clave)
 
 
 # Reintentos de la descarga, sin red
